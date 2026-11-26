@@ -1,67 +1,74 @@
-# L'infrastructure du TD4, réécrite à partir du code généré par
-# « tofu plan -generate-config-out » : les identifiants en dur sont remplacés
-# par des RÉFÉRENCES entre ressources, et les champs vides retirés.
+# L'infra de la piste 5, à part du TD4 : un groupe de ressources à elle, créé
+# et détruit entièrement par OpenTofu.
 
-resource "azurerm_resource_group" "sysinfo" {
-  name     = "rg-sysinfo"
-  location = "westeurope"
+variable "image" {
+  description = "Image de l'API, par digest (signée par la CI, piste 4)"
+  type        = string
+  default     = "ghcr.io/crazzybuilds/chaine-de-confiance@sha256:ea6d07077f47117758236ae8fcac22f6b91fe0cbe9f97e0bd2727bab40353682"
 }
 
-# L'identité que la CI du TD4 « devient » grâce à son jeton OIDC.
-resource "azurerm_user_assigned_identity" "deploiement" {
-  name                = "github-sysinfo-deploy"
-  resource_group_name = azurerm_resource_group.sysinfo.name
-  location            = "francecentral"
+locals {
+  lieu = "francecentral"
+  # Étiquettes posées sur tout ce qu'on crée : on sait d'où ça vient.
+  etiquettes = {
+    projet   = "piste-5-iac"
+    gere-par = "opentofu"
+  }
 }
 
-# « Fais confiance aux jetons de GitHub pour ce dépôt, sur main. »
-# Le sujet utilise les identifiants numériques (propriétaire 204672074, dépôt
-# 1469937144) : renommer le compte ou le dépôt ne suffit pas à l'usurper.
-resource "azurerm_federated_identity_credential" "github_main" {
-  name                      = "github-main"
-  user_assigned_identity_id = azurerm_user_assigned_identity.deploiement.id
-  issuer                    = "https://token.actions.githubusercontent.com"
-  audience                  = ["api://AzureADTokenExchange"]
-  subject                   = "repo:CrazzyBuilds@204672074/Arch_Dist_Virt@1469937144:ref:refs/heads/main"
+resource "azurerm_resource_group" "iac" {
+  name     = "rg-iac"
+  location = local.lieu
+  tags     = local.etiquettes
 }
 
-# Le moindre privilège : Contributeur, mais sur ce seul groupe de ressources.
-resource "azurerm_role_assignment" "contributeur" {
-  scope                = azurerm_resource_group.sysinfo.id
-  role_definition_name = "Contributor"
-  principal_id         = azurerm_user_assigned_identity.deploiement.principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# Le conteneur de l'API (Azure Container Instances).
-resource "azurerm_container_group" "sysinfo" {
-  name                = "sysinfo-api"
-  resource_group_name = azurerm_resource_group.sysinfo.name
-  location            = "francecentral"
+resource "azurerm_container_group" "api" {
+  name                = "sysinfo-iac"
+  resource_group_name = azurerm_resource_group.iac.name
+  location            = local.lieu
   os_type             = "Linux"
   ip_address_type     = "Public"
-  dns_name_label      = "sysinfo-crazzybuilds"
+  dns_name_label      = "sysinfo-iac-crazzybuilds"
+  restart_policy      = "Always" # écrit explicitement, cette fois
+  tags                = local.etiquettes
 
-  # Créé par « az container create » sans politique de redémarrage : Azure n'a
-  # rien enregistré, le fournisseur suppose « Always », et ce champ ne se
-  # modifie pas sur place. Sans cette ligne, le plan d'import DÉTRUISAIT et
-  # recréait le conteneur.
-  lifecycle {
-    ignore_changes = [restart_policy]
+  # Seul le port 80 est ouvert sur Internet : celui du proxy.
+  exposed_port {
+    port     = 80
+    protocol = "TCP"
   }
 
+  # Comme un pod (piste 3) : les conteneurs d'un groupe ACI partagent le même
+  # réseau, donc le même localhost.
+  #
+  # L'API, inchangée : port 8000, utilisateur non root. (Lui faire ouvrir le
+  # port 80 échoue : « listen EACCES », seul root peut ouvrir un port < 1024.)
   container {
-    name   = "sysinfo-api"
-    image  = "docker.io/crazzybuilds/sysinfo-api:4d4c552caee5f6c0d3237c26cd47401ff92edb3c"
-    cpu    = 1
-    memory = 1.5
+    name   = "api"
+    image  = var.image
+    cpu    = 0.5
+    memory = 0.5
     ports {
       port     = 8000
+      protocol = "TCP"
+    }
+  }
+
+  # Le proxy : reçoit sur le port 80 (certains réseaux, dont le Wi-Fi utilisé
+  # ici, bloquent le port 8000 en sortie) et relaie vers l'API.
+  container {
+    name     = "proxy"
+    image    = "docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+    cpu      = 0.25
+    memory   = 0.3 # multiple de 0,1 Go exigé par Azure
+    commands = ["caddy", "reverse-proxy", "--from", ":80", "--to", "localhost:8000"]
+    ports {
+      port     = 80
       protocol = "TCP"
     }
   }
 }
 
 output "adresse" {
-  value = "http://${azurerm_container_group.sysinfo.fqdn}:8000/api/v1/sysinfo"
+  value = "http://${azurerm_container_group.api.fqdn}/api/v1/sysinfo"
 }

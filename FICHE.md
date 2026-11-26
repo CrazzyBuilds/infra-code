@@ -213,6 +213,8 @@ marchent pas dessus. OpenTofu sait aussi chiffrer l'état lui-même.
 # Local (cluster kind « iac », API sur 127.0.0.1:8081)
 cd local && tofu init && tofu apply
 tofu output -raw kubeconfig > ~/.kube/iac && KUBECONFIG=~/.kube/iac kubectl get pods
+# pause sans rien perdre (les nœuds sont des conteneurs) ; l'API revient ~20 s après le start
+docker stop iac-control-plane iac-worker && docker start iac-control-plane iac-worker
 tofu destroy
 
 # Azure (après az login ; quelques centimes de l'heure tant qu'il tourne)

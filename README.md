@@ -18,3 +18,11 @@ tofu destroy
 ```
 
 L'état (`terraform.tfstate`) n'est pas dans le dépôt : il contient des secrets.
+
+Mettre le cluster local en pause sans rien perdre (ses nœuds sont des
+conteneurs Docker), puis le relancer (l'API répond ~20 s après) :
+
+```sh
+docker stop iac-control-plane iac-worker
+docker start iac-control-plane iac-worker
+```

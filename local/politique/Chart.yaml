@@ -1,0 +1,4 @@
+apiVersion: v2
+name: politique-signature
+description: La politique Kyverno de la piste 3, emballée pour OpenTofu
+version: 0.1.0

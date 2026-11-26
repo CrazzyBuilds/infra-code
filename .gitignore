@@ -1,0 +1,7 @@
+# État et caches OpenTofu : jamais dans git (l’état contient des secrets)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+# Le fournisseur kind écrit le kubeconfig du cluster (avec la clé privée) ici
+local/iac-config
